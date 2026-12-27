@@ -1,0 +1,330 @@
+engine_config:
+  as_of_timestamp: "2026-01-31 00:00:00"
+  as_of_timestamp2: "2026-01-30 00:00:00"
+  audit_table: "governance.dq_audit_results"
+
+engine_ads:
+  data_andreas: "andreas Rizka"
+
+rules:
+  # ================= BRONZE.TRANSACTIONS (9 RULES) =================
+  # cek customer id yang null
+  - rule_id: "DQ-TXN-01"
+    table: "bronze.transactions"
+    column: "txn_id"
+    dimension: "Completeness"
+    threshold: 100.0
+    severity: "Critical"
+    sql_logic: >
+      SELECT COUNT(*) AS total_rows,
+             SUM(CASE WHEN txn_id IS NOT NULL AND TRIM(txn_id) != '' THEN 1 ELSE 0 END) AS passed_rows
+      FROM bronze.transactions
+  
+  #Duplikasi transaksi by txn_id tidak boleh dilakukan. Dipasangkan PK
+  - rule_id: "DQ-TXN-02"
+    table: "bronze.transactions"
+    column: "txn_id"
+    dimension: "Uniqueness"
+    threshold: 100.0
+    severity: "Critical"
+    sql_logic: >
+      SELECT COUNT(txn_id) AS total_rows,
+             COUNT(DISTINCT txn_id) AS passed_rows
+      FROM bronze.transactions
+  
+  #Store id harus terdaftar
+  - rule_id: "DQ-TXN-03"
+    table: "bronze.transactions"
+    column: "store_id"
+    dimension: "Consistency"
+    threshold: 100.0
+    severity: "Critical"
+    sql_logic: >
+      SELECT COUNT(*) AS total_rows,
+             SUM(CASE WHEN store_id IN (SELECT store_id FROM bronze.stores) THEN 1 ELSE 0 END) AS passed_rows
+      FROM bronze.transactions
+  
+  #cek trx yang tidak punya customer id.
+  - rule_id: "DQ-TXN-04"
+    table: "bronze.transactions"
+    column: "customer_id"
+    dimension: "Completeness"
+    threshold: 65.0
+    severity: "Low"
+    sql_logic: >
+      SELECT COUNT(*) AS total_rows,
+             SUM(CASE WHEN customer_id IS NOT NULL AND TRIM(customer_id) != '' THEN 1 ELSE 0 END) AS passed_rows
+      FROM bronze.transactions
+
+  #net revenue harus sama dengan perhitungan manual   
+  - rule_id: "DQ-TXN-05"
+    table: "bronze.transactions"
+    column: "net_revenue"
+    dimension: "Accuracy"
+    threshold: 100.0
+    severity: "Critical"
+    sql_logic: >
+      SELECT COUNT(*) AS total_rows,
+             SUM(CASE WHEN ABS(net_revenue - (total_amount - discount_amount)) <= 1 THEN 1 ELSE 0 END) AS passed_rows
+      FROM bronze.transactions
+
+  #cek selisih pajak
+  - rule_id: "DQ-TXN-06"
+    table: "bronze.transactions"
+    column: "tax_amount"
+    dimension: "Accuracy"
+    threshold: 99.5
+    severity: "Critical"
+    sql_logic: >
+      SELECT COUNT(*) AS total_rows,
+             SUM(CASE WHEN ABS(tax_amount - ((total_amount - discount_amount) * 0.11)) <= 1 THEN 1 ELSE 0 END) AS passed_rows
+      FROM bronze.transactions
+
+  #cek margin keuntungan
+  - rule_id: "DQ-TXN-07"
+    table: "bronze.transactions"
+    column: "gross_profit"
+    dimension: "Consistency"
+    threshold: 100.0
+    severity: "High"
+    sql_logic: >
+      SELECT COUNT(*) AS total_rows,
+             SUM(CASE WHEN ABS(gross_profit - (net_revenue - cogs)) <= 1 THEN 1 ELSE 0 END) AS passed_rows
+      FROM bronze.transactions
+  
+  #Ketidakcocokan channel dan terminal kasir (POS)
+  - rule_id: "DQ-TXN-08"
+    table: "bronze.transactions"
+    column: "pos_id"
+    dimension: "Consistency"
+    threshold: 99.0
+    severity: "Medium"
+    sql_logic: >
+      SELECT COUNT(*) AS total_rows,
+             SUM(CASE WHEN (channel = 'IN_STORE' AND pos_id IS NOT NULL AND cashier_id IS NOT NULL)
+                        OR (channel != 'IN_STORE' AND pos_id IS NULL) THEN 1 ELSE 0 END) AS passed_rows
+      FROM bronze.transactions
+
+  #cek keterlambatan data masuk. 
+  - rule_id: "DQ-TXN-09"
+    table: "bronze.transactions"
+    column: "txn_timestamp"
+    dimension: "Timeliness"
+    threshold: 100.0
+    severity: "High"
+    sql_logic: >
+      SELECT 1 AS total_rows,
+             CASE WHEN EXTRACT(EPOCH FROM (TIMESTAMP '{as_of_timestamp}' - MAX(txn_timestamp))) / 3600 <= 24
+                  THEN 1 ELSE 0 END AS passed_rows
+      FROM bronze.transactions
+
+  # ================= BRONZE.CUSTOMERS (8 RULES) =================
+  # Cek duplikasi customer
+  - rule_id: "DQ-CUS-01"
+    table: "bronze.customers"
+    column: "customer_id"
+    dimension: "Uniqueness"
+    threshold: 100.0
+    severity: "Critical"
+    sql_logic: >
+      SELECT COUNT(customer_id) AS total_rows,
+             COUNT(DISTINCT customer_id) AS passed_rows
+      FROM bronze.customers
+  
+  #cek format nik
+  - rule_id: "DQ-CUS-02"
+    table: "bronze.customers"
+    column: "nik"
+    dimension: "Validity"
+    threshold: 98.0
+    severity: "High"
+    sql_logic: >
+      SELECT COUNT(*) AS total_rows,
+             SUM(CASE WHEN LENGTH(nik) = 16 AND nik ~ '^[0-9]+$' THEN 1 ELSE 0 END) AS passed_rows
+      FROM bronze.customers
+
+  #cek nik tidak boleh lebih dari 1
+  - rule_id: "DQ-CUS-03"
+    table: "bronze.customers"
+    column: "nik"
+    dimension: "Uniqueness"
+    threshold: 100.0
+    severity: "Critical"
+    sql_logic: >
+      SELECT COUNT(nik) AS total_rows,
+             COUNT(DISTINCT nik) AS passed_rows
+      FROM bronze.customers
+
+  #cek format email
+  - rule_id: "DQ-CUS-04"
+    table: "bronze.customers"
+    column: "email"
+    dimension: "Validity"
+    threshold: 95.0
+    severity: "Medium"
+    sql_logic: >
+      SELECT COUNT(*) AS total_rows,
+             SUM(CASE WHEN email IS NULL OR email ~ '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'
+                      THEN 1 ELSE 0 END) AS passed_rows
+      FROM bronze.customers
+  
+  #cekformat no tlp
+  - rule_id: "DQ-CUS-05"
+    table: "bronze.customers"
+    column: "phone"
+    dimension: "Validity"
+    threshold: 98.0
+    severity: "High"
+    sql_logic: >
+      SELECT COUNT(*) AS total_rows,
+             SUM(CASE WHEN phone ~ '^(\+62|62|0)[0-9]{9,12}$' THEN 1 ELSE 0 END) AS passed_rows
+      FROM bronze.customers
+
+  #Cek churn risk score harus diantara 1-100
+  - rule_id: "DQ-CUS-06"
+    table: "bronze.customers"
+    column: "churn_risk_score"
+    dimension: "Validity"
+    threshold: 100.0
+    severity: "Medium"
+    sql_logic: >
+      SELECT COUNT(*) AS total_rows,
+             SUM(CASE WHEN churn_risk_score BETWEEN 0 AND 100 THEN 1 ELSE 0 END) AS passed_rows
+      FROM bronze.customers
+
+  #cek tgl pembayaran tidak boleh lebih dari time stamp
+  - rule_id: "DQ-CUS-07"
+    table: "bronze.customers"
+    column: "last_purchase_date"
+    dimension: "Consistency"
+    threshold: 99.5
+    severity: "Medium"
+    sql_logic: >
+      SELECT COUNT(*) AS total_rows,
+             SUM(CASE WHEN last_purchase_date >= first_purchase_date
+                       AND last_purchase_date <= DATE '2026-01-30' THEN 1 ELSE 0 END) AS passed_rows
+      FROM bronze.customers
+  #cek consent harus terisi
+  - rule_id: "DQ-CUS-08"
+    table: "bronze.customers"
+    column: "consent_marketing"
+    dimension: "Completeness"
+    threshold: 100.0
+    severity: "Critical"
+    sql_logic: >
+      SELECT COUNT(*) AS total_rows,
+             SUM(CASE WHEN consent_marketing IS NOT NULL
+                       AND consent_analytics IS NOT NULL
+                       AND consent_third_party IS NOT NULL THEN 1 ELSE 0 END) AS passed_rows
+      FROM bronze.customers
+
+  # ================= BRONZE.INVENTORY_DAILY (5 RULES) =================
+  #cek di inventory/ data stock :sku_id,store_id,snapshot date tidak boleh ada yang sama
+  - rule_id: "DQ-INV-01"
+    table: "bronze.inventory_daily"
+    column: "snapshot_date,store_id,sku_id"
+    dimension: "Uniqueness"
+    threshold: 100.0
+    severity: "Critical"
+    sql_logic: >
+      SELECT COUNT(*) AS total_rows,
+             COUNT(DISTINCT (snapshot_date, store_id, sku_id)) AS passed_rows
+      FROM bronze.inventory_daily
+  #cek stok harus balance
+  - rule_id: "DQ-INV-02"
+    table: "bronze.inventory_daily"
+    column: "closing_stock"
+    dimension: "Consistency"
+    threshold: 99.0
+    severity: "Critical"
+    sql_logic: >
+      SELECT COUNT(*) AS total_rows,
+             SUM(CASE WHEN ABS(closing_stock - (opening_stock + received + transferred_in - sold - transferred_out - waste)) <= 0.5
+                      THEN 1 ELSE 0 END) AS passed_rows
+      FROM bronze.inventory_daily
+
+  #stok tidak boleh negatif
+  - rule_id: "DQ-INV-03"
+    table: "bronze.inventory_daily"
+    column: "closing_stock_negatif"
+    dimension: "Validity"
+    threshold: 99.5
+    severity: "High"
+    sql_logic: >
+      SELECT COUNT(*) AS total_rows,
+             SUM(CASE WHEN opening_stock >= 0 AND closing_stock >= 0 AND sold >= 0 AND waste >= 0
+                      THEN 1 ELSE 0 END) AS passed_rows
+      FROM bronze.inventory_daily
+  #store id harus terdaftar di master store
+  - rule_id: "DQ-INV-04"
+    table: "bronze.inventory_daily"
+    column: "store_id"
+    dimension: "Consistency"
+    threshold: 100.0
+    severity: "High"
+    sql_logic: >
+      SELECT COUNT(*) AS total_rows,
+             SUM(CASE WHEN store_id IN (SELECT store_id FROM bronze.stores) THEN 1 ELSE 0 END) AS passed_rows
+      FROM bronze.inventory_daily
+
+  #cek data time stamp harus berdekatan dengan max tgl pada inventory snapshot data
+  #contoh case: time stamp 30. max incentory daily :27. tgl 28,29,30, kemana??dipertanyakan
+  - rule_id: "DQ-INV-05"
+    table: "bronze.inventory_daily"
+    column: "snapshot_date"
+    dimension: "Timeliness"
+    threshold: 100.0
+    severity: "High"
+    sql_logic: >
+      SELECT 1 AS total_rows,
+             CASE WHEN EXTRACT(EPOCH FROM (TIMESTAMP '{as_of_timestamp}' - MAX(snapshot_date::timestamp))) / 3600 <= 24
+                  THEN 1 ELSE 0 END AS passed_rows
+      FROM bronze.inventory_daily
+
+  # ================= BRONZE.STORES (4 RULES) =================
+  #store id harus uniq. berbeda2
+  - rule_id: "DQ-STR-01"
+    table: "bronze.stores"
+    column: "store_id"
+    dimension: "Uniqueness"
+    threshold: 100.0
+    severity: "Critical"
+    sql_logic: >
+      SELECT COUNT(store_id) AS total_rows,
+             COUNT(DISTINCT store_id) AS passed_rows
+      FROM bronze.stores
+  #nama toko wajib diisi
+  - rule_id: "DQ-STR-02"
+    table: "bronze.stores"
+    column: "store_name"
+    dimension: "Completeness"
+    threshold: 100.0
+    severity: "High"
+    sql_logic: >
+      SELECT COUNT(*) AS total_rows,
+             SUM(CASE WHEN store_name IS NOT NULL AND TRIM(store_name) != '' THEN 1 ELSE 0 END) AS passed_rows
+      FROM bronze.stores
+  #cek store type harus terisi 'HYPERMARKET', 'EXPRESS', 'FRESH', 'WHOLESALE', 'ONLINE'
+  - rule_id: "DQ-STR-03"
+    table: "bronze.stores"
+    column: "store_type"
+    dimension: "Validity"
+    threshold: 100.0
+    severity: "Medium"
+    sql_logic: >
+      SELECT COUNT(*) AS total_rows,
+             SUM(CASE WHEN store_type IN ('HYPERMARKET', 'EXPRESS', 'FRESH', 'WHOLESALE', 'ONLINE')
+                      THEN 1 ELSE 0 END) AS passed_rows
+      FROM bronze.stores
+  #cek luas bangunan dan biaya sewa tidak boleh 0
+  - rule_id: "DQ-STR-04"
+    table: "bronze.stores"
+    column: "store_size_sqm"
+    dimension: "Validity"
+    threshold: 99.0
+    severity: "Medium"
+    sql_logic: >
+      SELECT COUNT(*) AS total_rows,
+             SUM(CASE WHEN (store_type = 'ONLINE' OR store_size_sqm > 0) AND monthly_rent >= 0
+                      THEN 1 ELSE 0 END) AS passed_rows
+      FROM bronze.stores

@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+*.duckdb
+*.duckdb.wal
+*.xlsx
+gold_export/
+hasil_audit.json
+.env
+.vscode/
