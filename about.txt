@@ -1,0 +1,14 @@
+End-to-End Retail Data Warehouse & Data Quality ETL Pipeline (MegaMart) | Python, DuckDB, SQL, Pandas, YAML
+• GitHub: github.com/andreasdegrave-dot/Andreas_datamart_ETL
+• Architected and built a full Medallion Data Warehouse (Bronze → Governance → Silver → Gold) processing 137K+ retail transactions, customer profiles, daily inventory, and bank settlements.
+• Engineered a metadata-driven Data Quality engine (dq_engine.py & dq_rules.yaml) evaluating 26 automated rules across Completeness, Accuracy, Validity, Timeliness, and Uniqueness using Decimal (ROUND_HALF_UP) precision and logging audit runs into governance.dq_audit_results.
+• Implemented fault-tolerant ingestion (all_varchar=true + TRY_CAST) and quarantine routing (transform_silver.sql) to isolate invalid records (e.g., 11% VAT discrepancies and negative stock mutations) without breaking downstream pipelines.
+• Built BI-ready Gold Data Marts (transform_gold.sql) including fact_transactions, mart_daily_sales, mart_bank_reconciliation, mart_inventory_health, and mart_dq_scorecard exported to Parquet for Power BI reporting.
+
+
+End-to-End Retail Data Warehouse & Data Quality ETL Pipeline (MegaMart) | Python, DuckDB, SQL, Pandas, YAML
+• GitHub: github.com/andreasdegrave-dot/Andreas_datamart_ETL
+• Merancang dan membangun arsitektur Data Warehouse Medallion (Bronze → Governance → Silver → Gold) yang memproses lebih dari 137.000 baris transaksi ritel, profil pelanggan, mutasi stok harian, dan settlement bank.
+• Mengembangkan mesin audit kualitas data berbasis konfigurasi YAML (dq_engine.py & dq_rules.yaml) untuk mengevaluasi 26 aturan otomatis (Completeness, Accuracy, Validity, Timeliness, Uniqueness) dengan presisi akuntansi Decimal (ROUND_HALF_UP) serta mencatat log audit ke governance.dq_audit_results.
+• Menerapkan ingesti tahan banting (fault-tolerant) (all_varchar=true + TRY_CAST) dan mekanisme karantina (transform_silver.sql) untuk mengisolasi data cacat (seperti selisih PPN 11% dan anomali mutasi stok) agar tidak mencemari laporan utama.
+• Membangun Data Mart lapisan Gold (transform_gold.sql) siap pakai (fact_transactions, mart_daily_sales, mart_bank_reconciliation, mart_inventory_health, dan mart_dq_scorecard) dalam format Parquet untuk kebutuhan dashboard Power BI.
