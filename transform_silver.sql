@@ -11,10 +11,20 @@ WHERE NOT regexp_matches(TRIM(COALESCE(nik, '')), '^[0-9]{16}$')
    OR NOT regexp_matches(TRIM(COALESCE(email, '')), '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$');
 
 -- 2. Simpan pelanggan bersih ke Silver + Sensor PII (NIK & Phone)
+-- 1. Isolasi data pelanggan dengan NIK (bukan 16 digit) atau Email tidak valid ke Quarantine
+CREATE OR REPLACE TABLE governance.quarantine_customers AS
+SELECT *,
+    'DQ-CUST: NIK bukan 16 digit atau format Email tidak valid' AS quarantine_reason
+FROM bronze.customers
+WHERE NOT regexp_matches(TRIM(COALESCE(nik, '')), '^[0-9]{16}$')
+   OR NOT regexp_matches(TRIM(COALESCE(email, '')), '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$');
+
+-- 2. Simpan pelanggan bersih ke Silver + PII Masking (NIK, Phone, Email) untuk kepatuhan privasi data
 CREATE OR REPLACE TABLE silver.customers AS
-SELECT DISTINCT * REPLACE ( --distinct dipakai filter tambahan saya. kalau duplikat di semua kolom jgn masuk
+SELECT DISTINCT * REPLACE (
     LEFT(TRIM(nik), 4) || '********' || RIGHT(TRIM(nik), 4) AS nik,
-    LEFT(TRIM(phone), 4) || '****' || RIGHT(TRIM(phone), 3) AS phone
+    LEFT(TRIM(phone), 4) || '****' || RIGHT(TRIM(phone), 3) AS phone,
+    LEFT(TRIM(email), 2) || '***@' || SPLIT_PART(TRIM(email), '@', 2) AS email
 )
 FROM bronze.customers
 WHERE regexp_matches(TRIM(COALESCE(nik, '')), '^[0-9]{16}$')
