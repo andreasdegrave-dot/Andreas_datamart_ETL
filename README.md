@@ -23,3 +23,7 @@ pip install -r requirements.txt
 # 2. Run the full ETL & Data Quality pipeline
 python run_dq_rules.py
 ```
+
+## Power BI Executive Dashboard Preview
+
+![MegaMart Executive Sales Dashboard](dashboard_preview.png)
