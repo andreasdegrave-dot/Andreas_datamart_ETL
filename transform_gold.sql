@@ -68,6 +68,7 @@ bank_settled AS (
         SUM(transaction_count) AS bank_txn_count,
         SUM(settlement_amount) AS bank_settled_amount
     FROM silver.bank_settlements
+    WHERE UPPER(TRIM(COALESCE(payment_method, ''))) <> 'CASH'
     GROUP BY settlement_date, UPPER(TRIM(payment_method))
 )
 SELECT
