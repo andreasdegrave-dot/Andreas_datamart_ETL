@@ -1,0 +1,26 @@
+Semua skrip SQL dan alur kerjamu (Bronze, Governance, Silver, dan Gold) akan tetap kita jalankan utuh di dalam Google Cloud BigQuery—hanya saja posisi mesin pengolahannya pindah dari laptop ke server BigQuery, dan ada sedikit penyesuaian sintaks SQL dari DuckDB ke GoogleSQL (BigQuery).
+Berikut gambaran jelas nasib setiap lapisan saat kita pindahkan ke BigQuery Sandbox besok:
+
+1. Lapisan Bronze (megamart_bronze)
+
+• Di Laptop Kemarin: Skrip Python run_sql.py membaca file CSV ke tabel bronze.*.
+• Di BigQuery Besok: Kita tidak perlu menulis kode ingesti—kamu cukup memakai fitur bawaan BigQuery (Create Table → Upload CSV atau lewat Python google-cloud-bigquery) untuk memasukkan 5 file .csv mentah dari megamart_dataset/ langsung ke dataset megamart_bronze dengan tipe kolom STRING (setara all_varchar=true di DuckDB).
+
+2. Lapisan Governance (megamart_governance)
+
+• Di Laptop Kemarin: dq_engine.py membaca dq_rules.yaml dan menulis hasilnya ke governance.dq_audit_results.
+• Di BigQuery Besok: Kita punya 2 cara yang sangat rapi untuk menjalankannya:
+	1. Lewat SQL langsung di BigQuery (Stored Procedure / Script): Kita membuat tabel megamart_governance.dq_audit_results dan menjalankan query pengecekan aturan kualitas data langsung di BigQuery.
+	2. Lewat Python di laptopmu (run_dq_bigquery.py): Skrip Python dq_engine.py milikmu tetap membaca dq_rules.yaml yang sama persis, lalu menembakkan query validasinya ke server BigQuery menggunakan library google-cloud-bigquery dan mencatat log audit ke megamart_governance.dq_audit_results!
+
+3. Lapisan Silver (megamart_silver)
+
+• Isi Logikanya 100% Sama: Tetap melakukan cleansing, deduplikasi, perhitungan & karantina selisih PPN 11% ke megamart_governance.quarantine_transactions, serta PII Masking untuk nik, phone, dan email ke megamart_silver.customers.
+• Penyesuaian Sintaks SQL (DuckDB → BigQuery):
+	• TRY_CAST(col AS NUMERIC) → di BigQuery menjadi SAFE_CAST(col AS NUMERIC).
+	• regexp_matches(col, '...') → di BigQuery menjadi REGEXP_CONTAINS(col, r'...').
+	• SELECT DISTINCT * REPLACE (...) → sintaks REPLACE ini justru bawaan asli GoogleSQL (BigQuery), jadi langsung jalan mulus di BigQuery!
+
+4. Lapisan Gold (megamart_gold)
+
+• Isi Logikanya 100% Sama: Kelima tabel Data Mart (fact_transactions, mart_daily_sales, mart_bank_reconciliation, mart_inventory_health, dan mart_dq_scorecard) tetap dibuat utuh di dalam dataset megamart_gold menggunakan perintah CREATE OR REPLACE TABLE megamart_gold.mart_daily_sales AS ... dan langsung siap ditarik ke Power BI Desktop lewat konektor resmi Google BigQuery!

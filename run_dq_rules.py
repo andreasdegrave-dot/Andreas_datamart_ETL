@@ -93,10 +93,12 @@ def main():
         con.execute(stmt.query)
 #========END CREATE GOLD====================================================================================================================================
 
-    # gold_dir = Path("gold_export")
-    # gold_dir.mkdir(exist_ok=True)
-    # for tbl in ["fact_transactions", "mart_daily_sales", "mart_bank_reconciliation", "mart_inventory_health", "mart_dq_scorecard"]:
-    #     con.execute(f"COPY gold.{tbl} TO '{(gold_dir / f'{tbl}.parquet').as_posix()}' (FORMAT PARQUET)")   
+#=======CREATE PARQUET======================================================================================================================================
+    gold_dir = Path("gold_export")
+    gold_dir.mkdir(exist_ok=True)
+    for tbl in ["fact_transactions", "mart_daily_sales", "mart_bank_reconciliation", "mart_inventory_health", "mart_dq_scorecard"]:
+        con.execute(f"COPY gold.{tbl} TO '{(gold_dir / f'{tbl}.parquet').as_posix()}' (FORMAT PARQUET)")   
+#======END CREATE PARQUET==================================================================================================================================
     
 #========CREATE UI DUCKDB====================================================================================================================================
     db_path = Path("megamart_warehouse.duckdb")
