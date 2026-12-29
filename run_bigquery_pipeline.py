@@ -3,13 +3,13 @@ from pathlib import Path
 from google.cloud import bigquery
 import yaml
 
-PROJECT_ID = "mart-etl-gcp"
+PROJECT_ID = "mart-etl-gcp" #nama db di gcp
 client = bigquery.Client(project=PROJECT_ID)
 
 
 def run_dq_from_yaml():
     print("=== [1/3] SCAN dq_rules.yaml & Menjalankan Audit di BigQuery ===")
-    rules_path = Path("dq_rules.yaml")
+    rules_path = Path("dq_rules.yaml") #ambil yamlnya
     with open(rules_path, "r", encoding="utf-8") as f:
         config = yaml.safe_load(f)
 
