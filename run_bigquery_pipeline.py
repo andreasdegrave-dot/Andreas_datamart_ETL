@@ -139,16 +139,34 @@ def run_silver_and_gold():
        OR NOT REGEXP_CONTAINS(TRIM(COALESCE(email, '')), r'^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{{2,}}$');
 
     -- 2. Silver: Customers Bersih + PII Masking (NIK, Phone, Email)
+    # CREATE OR REPLACE TABLE `{PROJECT_ID}.Silver.customers` AS
+    # SELECT DISTINCT * REPLACE (
+    #   CONCAT(LEFT(TRIM(nik), 4), '********', RIGHT(TRIM(nik), 4)) AS nik,
+    #   CONCAT(LEFT(TRIM(phone), 4), '****', RIGHT(TRIM(phone), 3)) AS phone,
+    #   CONCAT(LEFT(TRIM(email), 2), '***@', SPLIT(TRIM(email), '@')[SAFE_OFFSET(1)]) AS email
+    # )
+    # FROM `{PROJECT_ID}.Bronze.customer`
+    # WHERE REGEXP_CONTAINS(TRIM(COALESCE(nik, '')), r'^[0-9]{{16}}$')
+    #   AND REGEXP_CONTAINS(TRIM(COALESCE(email, '')), r'^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{{2,}}$');
+
+    -- 2. Silver: Customers Bersih + PII Masking + Casting Tipe Data Sesuai DuckDB
     CREATE OR REPLACE TABLE `{PROJECT_ID}.Silver.customers` AS
     SELECT DISTINCT * REPLACE (
       CONCAT(LEFT(TRIM(nik), 4), '********', RIGHT(TRIM(nik), 4)) AS nik,
       CONCAT(LEFT(TRIM(phone), 4), '****', RIGHT(TRIM(phone), 3)) AS phone,
-      CONCAT(LEFT(TRIM(email), 2), '***@', SPLIT(TRIM(email), '@')[SAFE_OFFSET(1)]) AS email
+      CONCAT(LEFT(TRIM(email), 2), '***@', SPLIT(TRIM(email), '@')[SAFE_OFFSET(1)]) AS email,
+      SAFE_CAST(registration_date AS DATE) AS registration_date,
+      SAFE_CAST(lifetime_value AS FLOAT64) AS lifetime_value,
+      SAFE_CAST(consent_marketing AS BOOL) AS consent_marketing,
+      SAFE_CAST(consent_analytics AS BOOL) AS consent_analytics,
+      SAFE_CAST(consent_third_party AS BOOL) AS consent_third_party,
+      SAFE_CAST(churn_risk_score AS INT64) AS churn_risk_score,
+      SAFE_CAST(first_purchase_date AS DATE) AS first_purchase_date,
+      SAFE_CAST(last_purchase_date AS DATE) AS last_purchase_date
     )
     FROM `{PROJECT_ID}.Bronze.customer`
     WHERE REGEXP_CONTAINS(TRIM(COALESCE(nik, '')), r'^[0-9]{{16}}$')
       AND REGEXP_CONTAINS(TRIM(COALESCE(email, '')), r'^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{{2,}}$');
-
 
 
 
