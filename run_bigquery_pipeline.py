@@ -8,95 +8,97 @@ client = bigquery.Client(project=PROJECT_ID)
 
 
 def run_dq_from_yaml():
-  print("=== [1/3] SCAN dq_rules.yaml & Menjalankan Audit di BigQuery ===")
-  rules_path = Path("dq_rules.yaml")
-  with open(rules_path, "r", encoding="utf-8") as f:
-    config = yaml.safe_load(f)
+    print("=== [1/3] SCAN dq_rules.yaml & Menjalankan Audit di BigQuery ===")
+    rules_path = Path("dq_rules.yaml")
+    with open(rules_path, "r", encoding="utf-8") as f:
+        config = yaml.safe_load(f)
 
-  rules = config.get("rules", config) if isinstance(config, dict) else config
-  run_ts = datetime.now(timezone.utc).isoformat()
-  audit_rows = []
+    rules = config.get("rules", config) if isinstance(config, dict) else config
+    run_ts = datetime.now(timezone.utc).isoformat()
+    audit_rows = []
 
-  table_map = {
-      "bronze.transactions": f"`{PROJECT_ID}.Bronze.transactions`",
-      "bronze.customers": f"`{PROJECT_ID}.Bronze.customer`",
-      "bronze.stores": f"`{PROJECT_ID}.Bronze.stores`",
-      "bronze.inventory_daily": f"`{PROJECT_ID}.Bronze.inventory_daily`",
-      "bronze.bank_settlements": f"`{PROJECT_ID}.Bronze.bank_settlements`",
-  }
+    table_map = {
+        "bronze.transactions": f"`{PROJECT_ID}.Bronze.transactions`",
+        "bronze.customers": f"`{PROJECT_ID}.Bronze.customer`",
+        "bronze.stores": f"`{PROJECT_ID}.Bronze.stores`",
+        "bronze.inventory_daily": f"`{PROJECT_ID}.Bronze.inventory_daily`",
+        "bronze.bank_settlements": f"`{PROJECT_ID}.Bronze.bank_settlements`",
+    }
 
-  for r in rules:
-    rule_id = r.get("rule_id") or r.get("id", "UNKNOWN")
-    rule_name = r.get("rule_name") or r.get("name", rule_id)
-    dimension = r.get("dimension", "Validity")
-    severity = r.get("severity", "CRITICAL")
-    raw_table = str(r.get("table", "bronze.transactions")).lower()
-    bq_table = table_map.get(raw_table, f"`{PROJECT_ID}.Bronze.transactions`")
-    col = r.get("column", "")
-    rule_type = str(r.get("type") or r.get("check_type", "")).lower()
+    for r in rules:
+        rule_id = r.get("rule_id") or r.get("id", "UNKNOWN")
+        rule_name = r.get("rule_name") or r.get("name", rule_id)
+        dimension = r.get("dimension", "Validity")
+        severity = r.get("severity", "CRITICAL")
+        raw_table = str(r.get("table", "bronze.transactions")).lower()
+        bq_table = table_map.get(raw_table, f"`{PROJECT_ID}.Bronze.transactions`")
+        col = r.get("column", "")
+        rule_type = str(r.get("type") or r.get("check_type", "")).lower()
 
-    if "null" in rule_type or "completeness" in dimension.lower():
-      cond = f"{col} IS NULL OR TRIM(CAST({col} AS STRING)) = ''"
-    elif "unique" in rule_type or "duplicate" in rule_type:
-      cond = (
-          f"{col} IN (SELECT {col} FROM {bq_table} WHERE {col} IS NOT NULL GROUP"
-          f" BY {col} HAVING COUNT(*) > 1)"
-      )
-    elif "positive" in rule_type or "min" in rule_type:
-      cond = f"SAFE_CAST({col} AS NUMERIC) < 0"
-    elif "regex" in rule_type or "pattern" in rule_type:
-      pattern = r.get("pattern", ".*")
-      cond = (
-          f"{col} IS NOT NULL AND NOT REGEXP_CONTAINS(CAST({col} AS STRING),"
-          f" r'{pattern}')"
-      )
-    elif "allowed" in rule_type or "enum" in rule_type or "in" in rule_type:
-      allowed = r.get("allowed_values") or r.get("values", [])
-      vals = ", ".join([f"'{v}'" for v in allowed])
-      cond = (
-          f"{col} IS NOT NULL AND CAST({col} AS STRING) NOT IN ({vals})"
-          if vals
-          else "1=0"
-      )
-    else:
-      cond = "1=0"
+        if "null" in rule_type or "completeness" in dimension.lower():
+            cond = f"{col} IS NULL OR TRIM(CAST({col} AS STRING)) = ''"
+        elif "unique" in rule_type or "duplicate" in rule_type:
+            cond = (
+                f"{col} IN (SELECT {col} FROM {bq_table} WHERE {col} IS NOT NULL GROUP"
+                f" BY {col} HAVING COUNT(*) > 1)"
+            )
+        elif "positive" in rule_type or "min" in rule_type:
+            cond = f"SAFE_CAST({col} AS NUMERIC) < 0"
+        elif "regex" in rule_type or "pattern" in rule_type:
+            pattern = r.get("pattern", ".*")
+            cond = (
+                f"{col} IS NOT NULL AND NOT REGEXP_CONTAINS(CAST({col} AS STRING),"
+                f" r'{pattern}')"
+            )
+        elif "allowed" in rule_type or "enum" in rule_type or "in" in rule_type:
+            allowed = r.get("allowed_values") or r.get("values", [])
+            vals = ", ".join([f"'{v}'" for v in allowed])
+            cond = (
+                f"{col} IS NOT NULL AND CAST({col} AS STRING) NOT IN ({vals})"
+                if vals
+                else "1=0"
+            )
+        else:
+            cond = "1=0"
 
-    sql = f"""
+        sql = f"""
             SELECT
                 COUNT(*) AS total_rows,
                 COUNTIF({cond}) AS failed_rows
             FROM {bq_table}
         """
-    try:
-      res = list(client.query(sql).result())[0]
-      total_rows = int(res.total_rows)
-      failed_rows = int(res.failed_rows)
-    except Exception as e:
-      total_rows, failed_rows = 0, 0
-      print(f"  [SKIP] {rule_id}: {e}")
+        try:
+            res = list(client.query(sql).result())[0]
+            total_rows = int(res.total_rows)
+            failed_rows = int(res.failed_rows)
+        except Exception as e:
+            total_rows, failed_rows = 0, 0
+            print(f"  [SKIP] {rule_id}: {e}")
 
-    pass_rate = (
-        round(((total_rows - failed_rows) / total_rows) * 100, 2)
-        if total_rows > 0
-        else 100.0
-    )
-    status = "PASS" if failed_rows == 0 else "FAIL"
+        pass_rate = (
+            round(((total_rows - failed_rows) / total_rows) * 100, 2)
+            if total_rows > 0
+            else 100.0
+        )
+        status = "PASS" if failed_rows == 0 else "FAIL"
 
-    audit_rows.append({
-        "run_timestamp": run_ts,
-        "rule_id": str(rule_id),
-        "rule_name": str(rule_name),
-        "dimension": str(dimension),
-        "severity": str(severity),
-        "target_table": raw_table,
-        "total_rows": total_rows,
-        "failed_rows": failed_rows,
-        "pass_rate": pass_rate,
-        "status": status,
-    })
+        print(
+            f"  [{len(audit_rows)+1}/{len(rules)}] {rule_id} ({raw_table}) ->"
+            f" {status} (failed: {failed_rows}/{total_rows})"
+        )
+        audit_rows.append({
+            "run_timestamp": run_ts,
+            "rule_id": str(rule_id),
+            "rule_name": str(rule_name),
+            "dimension": str(dimension),
+            "severity": str(severity),
+            "target_table": raw_table,
+            "total_rows": total_rows,
+            "failed_rows": failed_rows,
+            "pass_rate": pass_rate,
+            "status": status,
+        })
 
-  # Simpan hasil audit YAML ke BigQuery Governance.dq_audit_results
-    # Simpan hasil audit YAML ke BigQuery Governance.dq_audit_results (Batch Load - 100% Gratis di Sandbox)
     job_config = bigquery.LoadJobConfig(
         write_disposition=bigquery.WriteDisposition.WRITE_TRUNCATE,
         schema=[
@@ -118,18 +120,22 @@ def run_dq_from_yaml():
         job_config=job_config,
     )
     load_job.result()
-    print(f"  [OK] {len(audit_rows)} SCAN dq_rules.yaml and CREATE BigQuery Governance.dq_audit_results!")
+    print(
+        f"  [OK] {len(audit_rows)} SCAN dq_rules.yaml and CREATE BigQuery"
+        " Governance.dq_audit_results!"
+    )
+
 
 def run_silver_and_gold():
-  print("\n=== [2/3] CREATE Silver & Quarantine di BigQuery ===")
-  silver_sql = f"""
+    print("\n=== [2/3] CREATE Silver & Quarantine di BigQuery ===")
+    silver_sql = rf"""
     -- 1. Governance: Quarantine Customers (NIK bukan 16 digit atau Email tidak valid)
     CREATE OR REPLACE TABLE `{PROJECT_ID}.Governance.quarantine_customers` AS
     SELECT *,
       'DQ-CUST: NIK bukan 16 digit atau format Email tidak valid' AS quarantine_reason
     FROM `{PROJECT_ID}.Bronze.customer`
     WHERE NOT REGEXP_CONTAINS(TRIM(COALESCE(CAST(nik AS STRING), '')), r'^[0-9]{{16}}$')
-       OR NOT REGEXP_CONTAINS(TRIM(COALESCE(CAST(email AS STRING), '')), r'^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{{2,}}$');
+       OR NOT REGEXP_CONTAINS(TRIM(COALESCE(CAST(email AS STRING), '')), r'^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{{2,}}$');
 
     -- 2. Silver: Customers Bersih + PII Masking (NIK, Phone, Email)
     CREATE OR REPLACE TABLE `{PROJECT_ID}.Silver.customers` AS
@@ -140,14 +146,14 @@ def run_silver_and_gold():
     )
     FROM `{PROJECT_ID}.Bronze.customer`
     WHERE REGEXP_CONTAINS(TRIM(COALESCE(CAST(nik AS STRING), '')), r'^[0-9]{{16}}$')
-      AND REGEXP_CONTAINS(TRIM(COALESCE(CAST(email AS STRING), '')), r'^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{{2,}}$');
+      AND REGEXP_CONTAINS(TRIM(COALESCE(CAST(email AS STRING), '')), r'^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{{2,}}$');
 
     -- 3. Silver: Stores
     CREATE OR REPLACE TABLE `{PROJECT_ID}.Silver.stores` AS
     SELECT DISTINCT *
     FROM `{PROJECT_ID}.Bronze.stores`;
 
-    -- 4. Governance: Quarantine Transactions (Rumus 100% sama dengan DuckDB: (total_amount - discount_amount) * 0.11)
+    -- 4. Governance: Quarantine Transactions (Validasi PPN 11%)
     CREATE OR REPLACE TABLE `{PROJECT_ID}.Governance.quarantine_transactions` AS
     SELECT
       *,
@@ -163,7 +169,7 @@ def run_silver_and_gold():
     ) > 1
     OR SAFE_CAST(tax_amount AS NUMERIC) IS NULL;
 
-    -- 5. Silver: Transactions Bersih (134.869 baris persis seperti DuckDB!)
+    -- 5. Silver: Transactions Bersih
     CREATE OR REPLACE TABLE `{PROJECT_ID}.Silver.transactions` AS
     SELECT DISTINCT * REPLACE (
       SAFE_CAST(txn_timestamp AS TIMESTAMP) AS txn_timestamp,
@@ -214,92 +220,137 @@ def run_silver_and_gold():
     FROM `{PROJECT_ID}.Bronze.bank_settlements`
     WHERE settlement_amount IS NOT NULL;
     """
-  client.query(silver_sql).result()
+    client.query(silver_sql).result()
+    print("  [OK] Semua tabel Silver & Quarantine selesai dibuat di BigQuery!")
 
-
-  print("\n=== [3/3] CREATE Gold Data Marts di BigQuery ===")
-  gold_sql = f"""
+    print("\n=== [3/3] CREATE Gold Data Marts di BigQuery ===")
+    gold_sql = f"""
+    -- 1. Gold: Fact Transactions
     CREATE OR REPLACE TABLE `{PROJECT_ID}.Gold.fact_transactions` AS
     SELECT
-      t.*,
-      s.store_name, s.store_type, s.city, s.province, s.region,
-      c.full_name AS customer_name, c.loyalty_tier
+        t.txn_id,
+        t.txn_date,
+        t.txn_timestamp,
+        t.store_id,
+        COALESCE(s.store_name, 'Unknown Store') AS store_name,
+        COALESCE(s.city, 'Unknown') AS city,
+        COALESCE(s.region, 'Unknown') AS region,
+        COALESCE(s.store_type, 'Unknown') AS store_type,
+        t.customer_id,
+        COALESCE(c.loyalty_tier, 'Non-Member') AS loyalty_tier,
+        t.payment_method,
+        SAFE_CAST(t.basket_size AS INT64) AS basket_size,
+        t.gross_revenue,
+        t.discount_amount,
+        t.net_revenue,
+        t.tax_amount,
+        t.gross_profit,
+        t.total_amount
     FROM `{PROJECT_ID}.Silver.transactions` t
     LEFT JOIN `{PROJECT_ID}.Silver.stores` s ON t.store_id = s.store_id
     LEFT JOIN `{PROJECT_ID}.Silver.customers` c ON t.customer_id = c.customer_id;
 
+    -- 2. Gold: Mart Daily Sales
     CREATE OR REPLACE TABLE `{PROJECT_ID}.Gold.mart_daily_sales` AS
     SELECT
-      txn_date, region, city, store_id, store_name, channel,
-      COUNT(DISTINCT txn_id) AS total_transactions,
-      SUM(gross_revenue) AS total_gross_revenue,
-      SUM(discount_amount) AS total_discount,
-      SUM(net_revenue) AS total_net_revenue,
-      SUM(tax_amount) AS total_tax_ppn,
-      SUM(total_amount) AS total_collected,
-      SUM(gross_profit) AS total_gross_profit
+        txn_date,
+        store_id,
+        store_name,
+        city,
+        region,
+        store_type,
+        COUNT(txn_id) AS total_transactions,
+        SUM(basket_size) AS total_items_sold,
+        SUM(gross_revenue) AS total_gross_revenue,
+        SUM(discount_amount) AS total_discount,
+        SUM(net_revenue) AS total_net_revenue,
+        SUM(tax_amount) AS total_tax_ppn,
+        SUM(gross_profit) AS total_gross_profit,
+        SUM(total_amount) AS total_sales_amount,
+        CASE
+            WHEN SUM(net_revenue) = 0 THEN 0.00
+            ELSE ROUND((SUM(gross_profit) / SUM(net_revenue)) * 100, 2)
+        END AS gross_margin_pct
     FROM `{PROJECT_ID}.Gold.fact_transactions`
-    GROUP BY 1, 2, 3, 4, 5, 6;
+    GROUP BY txn_date, store_id, store_name, city, region, store_type;
 
+    -- 3. Gold: Mart Bank Reconciliation (Non-Cash, Pre-Aggregated Bank, Tolerance <= 100)
     CREATE OR REPLACE TABLE `{PROJECT_ID}.Gold.mart_bank_reconciliation` AS
-    WITH pos_agg AS (
-      SELECT
-        txn_date AS recon_date,
-        payment_method,
-        COUNT(DISTINCT txn_id) AS pos_txn_count,
-        SUM(total_amount) AS pos_total_amount
-      FROM `{PROJECT_ID}.Silver.transactions`
-      GROUP BY 1, 2
+    WITH pos_non_cash AS (
+        SELECT
+            txn_date AS recon_date,
+            UPPER(TRIM(payment_method)) AS payment_method,
+            COUNT(txn_id) AS pos_txn_count,
+            SUM(total_amount) AS pos_total_amount
+        FROM `{PROJECT_ID}.Silver.transactions`
+        WHERE UPPER(TRIM(COALESCE(payment_method, ''))) <> 'CASH'
+        GROUP BY txn_date, UPPER(TRIM(payment_method))
+    ),
+    bank_settled AS (
+        SELECT
+            settlement_date AS recon_date,
+            UPPER(TRIM(payment_method)) AS payment_method,
+            SUM(transaction_count) AS bank_txn_count,
+            SUM(settlement_amount) AS bank_settled_amount
+        FROM `{PROJECT_ID}.Silver.bank_settlements`
+        WHERE UPPER(TRIM(COALESCE(payment_method, ''))) <> 'CASH'
+        GROUP BY settlement_date, UPPER(TRIM(payment_method))
     )
     SELECT
-      COALESCE(p.recon_date, b.settlement_date) AS recon_date,
-      COALESCE(p.payment_method, b.payment_method) AS payment_method,
-      COALESCE(p.pos_txn_count, 0) AS pos_txn_count,
-      COALESCE(b.transaction_count, 0) AS bank_txn_count,
-      COALESCE(p.pos_total_amount, 0) AS pos_total_amount,
-      COALESCE(b.settlement_amount, 0) AS bank_settled_amount,
-      (COALESCE(b.settlement_amount, 0) - COALESCE(p.pos_total_amount, 0)) AS variance_amount,
-      CASE
-        WHEN b.settlement_amount IS NULL THEN 'MISSING_IN_BANK'
-        WHEN p.pos_total_amount IS NULL THEN 'MISSING_IN_POS'
-        WHEN ABS(b.settlement_amount - p.pos_total_amount) <= 1.00 THEN 'MATCHED'
-        ELSE 'VARIANCE'
-      END AS recon_status
-    FROM pos_agg p
-    FULL OUTER JOIN `{PROJECT_ID}.Silver.bank_settlements` b
-      ON p.recon_date = b.settlement_date AND p.payment_method = b.payment_method;
+        COALESCE(p.recon_date, b.recon_date) AS recon_date,
+        COALESCE(p.payment_method, b.payment_method) AS payment_method,
+        COALESCE(p.pos_txn_count, 0) AS pos_txn_count,
+        COALESCE(b.bank_txn_count, 0) AS bank_txn_count,
+        COALESCE(p.pos_total_amount, 0.00) AS pos_total_amount,
+        COALESCE(b.bank_settled_amount, 0.00) AS bank_settled_amount,
+        COALESCE(b.bank_settled_amount, 0.00) - COALESCE(p.pos_total_amount, 0.00) AS variance_amount,
+        CASE
+            WHEN ABS(COALESCE(b.bank_settled_amount, 0.00) - COALESCE(p.pos_total_amount, 0.00)) <= 100 THEN 'MATCHED'
+            ELSE 'DISCREPANCY'
+        END AS recon_status
+    FROM pos_non_cash p
+    FULL OUTER JOIN bank_settled b
+        ON p.recon_date = b.recon_date AND p.payment_method = b.payment_method;
 
+    -- 4. Gold: Mart Inventory Health
     CREATE OR REPLACE TABLE `{PROJECT_ID}.Gold.mart_inventory_health` AS
     SELECT
-      i.snapshot_date, i.store_id, s.store_name, s.region,
-      COUNT(DISTINCT i.sku_id) AS total_skus,
-      SUM(i.opening_stock) AS total_opening_stock,
-      SUM(i.received) AS total_received,
-      SUM(i.sold) AS total_sold,
-      SUM(i.waste) AS total_waste,
-      SUM(i.closing_stock) AS total_closing_stock,
-      COUNTIF(i.closing_stock = 0) AS stockout_sku_count
+        i.snapshot_date,
+        i.store_id,
+        COALESCE(s.store_name, 'Unknown Store') AS store_name,
+        COALESCE(s.city, 'Unknown') AS city,
+        COUNT(DISTINCT i.sku_id) AS total_sku_tracked,
+        SUM(i.closing_stock) AS total_closing_stock,
+        SUM(i.sold) AS total_sold_units,
+        SUM(i.waste) AS total_waste_units,
+        CASE
+            WHEN SUM(i.opening_stock + i.received + i.transferred_in) = 0 THEN 0.00
+            ELSE ROUND((SUM(i.waste) / SUM(i.opening_stock + i.received + i.transferred_in)) * 100, 2)
+        END AS waste_rate_pct,
+        SUM(CASE WHEN i.closing_stock <= 0 THEN 1 ELSE 0 END) AS out_of_stock_sku_count
     FROM `{PROJECT_ID}.Silver.inventory_daily` i
     LEFT JOIN `{PROJECT_ID}.Silver.stores` s ON i.store_id = s.store_id
-    GROUP BY 1, 2, 3, 4;
+    GROUP BY i.snapshot_date, i.store_id, s.store_name, s.city;
 
+    -- 5. Gold: Mart DQ Scorecard
     CREATE OR REPLACE TABLE `{PROJECT_ID}.Gold.mart_dq_scorecard` AS
     SELECT
-      dimension,
-      COUNT(*) AS total_rules,
-      COUNTIF(status = 'PASS') AS passed_rules,
-      COUNTIF(status = 'FAIL') AS failed_rules,
-      ROUND(AVG(pass_rate), 2) AS avg_pass_rate
+        run_timestamp AS as_of_timestamp,
+        target_table AS table_name,
+        dimension,
+        COUNT(*) AS total_rules,
+        SUM(CASE WHEN status = 'PASS' THEN 1 ELSE 0 END) AS passed_rules,
+        SUM(CASE WHEN status = 'FAIL' THEN 1 ELSE 0 END) AS failed_rules,
+        ROUND(AVG(pass_rate), 2) AS avg_pass_rate,
+        SUM(CASE WHEN status = 'FAIL' AND severity = 'CRITICAL' THEN 1 ELSE 0 END) AS critical_failures
     FROM `{PROJECT_ID}.Governance.dq_audit_results`
-    GROUP BY dimension;
+    GROUP BY run_timestamp, target_table, dimension;
     """
-  client.query(gold_sql).result()
-  print("  [OK] Semua 5 tabel Gold Data Marts selesai dibuat di BigQuery!")
-
-
+    client.query(gold_sql).result()
+    print("  [OK] Semua 5 tabel Gold Data Marts selesai dibuat di BigQuery!")
 
 
 if __name__ == "__main__":
-  run_dq_from_yaml()
-  run_silver_and_gold()
-  print("\n>>> SELESAI! Cek hasil tabelnya di Google Cloud BigQuery Studio.")
+    run_dq_from_yaml()
+    run_silver_and_gold()
+    print("\n>>> SELESAI! Cek hasil tabelnya di Google Cloud BigQuery Studio.")
