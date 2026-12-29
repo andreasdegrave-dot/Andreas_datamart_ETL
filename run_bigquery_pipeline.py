@@ -30,6 +30,7 @@ def run_dq_from_yaml():
         rule_name = r.get("rule_name") or r.get("name", rule_id)
         dimension = r.get("dimension", "Validity")
         severity = r.get("severity", "CRITICAL")
+        threshold = r.get("threshold")
         raw_table = str(r.get("table", "bronze.transactions")).lower()
         bq_table = table_map.get(raw_table, f"`{PROJECT_ID}.Bronze.transactions`")
         col = r.get("column", "")
@@ -80,7 +81,7 @@ def run_dq_from_yaml():
             if total_rows > 0
             else 100.0
         )
-        status = "PASS" if failed_rows == 0 else "FAIL"
+        status = "PASS" if pass_rate >= threshold else "FAIL"
 
         print(
             f"  [{len(audit_rows)+1}/{len(rules)}] {rule_id} ({raw_table}) ->"
@@ -134,19 +135,22 @@ def run_silver_and_gold():
     SELECT *,
       'DQ-CUST: NIK bukan 16 digit atau format Email tidak valid' AS quarantine_reason
     FROM `{PROJECT_ID}.Bronze.customer`
-    WHERE NOT REGEXP_CONTAINS(TRIM(COALESCE(CAST(nik AS STRING), '')), r'^[0-9]{{16}}$')
-       OR NOT REGEXP_CONTAINS(TRIM(COALESCE(CAST(email AS STRING), '')), r'^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{{2,}}$');
+    WHERE NOT REGEXP_CONTAINS(TRIM(COALESCE(nik, '')), r'^[0-9]{{16}}$')
+       OR NOT REGEXP_CONTAINS(TRIM(COALESCE(email, '')), r'^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{{2,}}$');
 
     -- 2. Silver: Customers Bersih + PII Masking (NIK, Phone, Email)
     CREATE OR REPLACE TABLE `{PROJECT_ID}.Silver.customers` AS
     SELECT DISTINCT * REPLACE (
-      CONCAT(LEFT(TRIM(CAST(nik AS STRING)), 4), '********', RIGHT(TRIM(CAST(nik AS STRING)), 4)) AS nik,
-      CONCAT(LEFT(TRIM(CAST(phone AS STRING)), 4), '****', RIGHT(TRIM(CAST(phone AS STRING)), 3)) AS phone,
-      CONCAT(LEFT(TRIM(CAST(email AS STRING)), 2), '***@', SPLIT(TRIM(CAST(email AS STRING)), '@')[SAFE_OFFSET(1)]) AS email
+      CONCAT(LEFT(TRIM(nik), 4), '********', RIGHT(TRIM(nik), 4)) AS nik,
+      CONCAT(LEFT(TRIM(phone), 4), '****', RIGHT(TRIM(phone), 3)) AS phone,
+      CONCAT(LEFT(TRIM(email), 2), '***@', SPLIT(TRIM(email), '@')[SAFE_OFFSET(1)]) AS email
     )
     FROM `{PROJECT_ID}.Bronze.customer`
-    WHERE REGEXP_CONTAINS(TRIM(COALESCE(CAST(nik AS STRING), '')), r'^[0-9]{{16}}$')
-      AND REGEXP_CONTAINS(TRIM(COALESCE(CAST(email AS STRING), '')), r'^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{{2,}}$');
+    WHERE REGEXP_CONTAINS(TRIM(COALESCE(nik, '')), r'^[0-9]{{16}}$')
+      AND REGEXP_CONTAINS(TRIM(COALESCE(email, '')), r'^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{{2,}}$');
+
+
+
 
     -- 3. Silver: Stores
     CREATE OR REPLACE TABLE `{PROJECT_ID}.Silver.stores` AS
