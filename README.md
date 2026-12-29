@@ -1,29 +1,78 @@
-# MegaMart End-to-End Data Warehouse & Data Quality ETL Pipeline
+# MegaMart Hybrid Data Warehouse & Data Quality ETL Pipeline
 
-An automated **Medallion Architecture (`Bronze` → `Governance` → `Silver` → `Gold`)** ETL and Data Quality pipeline built with **Python**, **DuckDB**, **Pandas**, and **YAML**.
+Pipeline *Data Engineering* end-to-end dengan **Arsitektur Medallion (`Bronze → Governance → Silver → Gold`)** yang dirancang untuk berjalan secara **Hybrid**: **Eksekusi Lokal (Python + DuckDB + Parquet)** maupun **Cloud Data Warehouse (Google Cloud BigQuery)**.
 
-## Architecture Overview
+Proyek ini dibangun untuk menerapkan presisi perhitungan akuntansi, gerbang validasi kualitas data berbasis metadata, isolasi anomali otomatis (*quarantine*), penyamaran data sensitif (*PII Masking*), serta rekonsiliasi lintas platform antara lingkungan lokal dan cloud.
 
-1. **Bronze Layer (`run_sql.py` / `load_bronze.sql`)**:
-   - Ingests raw retail CSV datasets (`transactions`, `customers`, `inventory_daily`, `stores`, `bank_settlements`) using schema-on-read with `all_varchar=true` and fault-tolerant `TRY_CAST` conversions.
-2. **Data Governance & Quality Gate (`dq_rules.yaml`, `dq_engine.py`, `run_dq_rules.py`)**:
-   - Metadata-driven validation engine evaluating **26 automated Data Quality rules** across *Completeness*, *Accuracy*, *Validity*, *Timeliness*, and *Uniqueness*.
-   - Uses strict `Decimal` (`ROUND_HALF_UP`) accounting precision and logs every audit run into `governance.dq_audit_results`.
-3. **Silver Layer & Quarantine (`transform_silver.sql`)**:
-   - Cleanses and deduplicates records into `silver.*` tables, applies **PII Masking** (`nik` & `phone`) for data privacy compliance, and routes invalid records (e.g., 11% VAT tax discrepancies) into `governance.quarantine_*` tables.
-4. **Gold Layer / BI Data Marts (`transform_gold.sql`)**:
-   - Builds analytical tables (`fact_transactions`, `mart_daily_sales`, `mart_bank_reconciliation`, `mart_inventory_health`, `mart_dq_scorecard`) ready for **Power BI** reporting.
+---
 
-## Quick Start
+## Fitur Utama & Keputusan Teknis
 
+* **Arsitektur Medallion Dual-Engine**: Berjalan mulus di **DuckDB** untuk pengembangan lokal dan pengujian CI yang cepat, serta di **Google BigQuery** (`asia-southeast2`) untuk analitik skala cloud.
+* **Data Quality Engine Berbasis Metadata**: Mengevaluasi **26 aturan validasi otomatis** yang didefinisikan di file YAML mencakup dimensi *Completeness*, *Uniqueness*, *Validity*, *Accuracy*, *Consistency*, dan *Timeliness* dengan presisi pembulatan `Decimal` (`ROUND_HALF_UP`).
+* **Karantina Otomatis & Kepatuhan Privasi PII**: Memisahkan data bermasalah (seperti selisih perhitungan PPN 11% dan format identitas pelanggan yang tidak valid) ke tabel `Governance.quarantine_*`, sekaligus menyamarkan informasi sensitif (`nik`, `phone`, `email`) pada lapisan `Silver`.
+* **Rekonsiliasi Skema & Angka Nol di Depan (*Leading-Zero*)**: Menerapkan ingesti `STRING` eksplisit pada lapisan `Bronze` (`all_varchar=true` di DuckDB dan skema `STRING` eksplisit di BigQuery) agar fitur *auto-detect* numerik tidak menghapus angka `0` di depan NIK 16 digit maupun nomor telepon Indonesia, diikuti konversi tipe data analitik (`SAFE_CAST` / `TRY_CAST`) di lapisan `Silver` dan `Gold`.
+* **Siap BI & CI/CD**: Menghasilkan *data mart* terkurasi yang terhubung langsung ke **Power BI** dan tervalidasi otomatis melalui **GitHub Actions**.
+
+---
+
+## Alur Arsitektur Pipeline Hybrid
+
+```text
+File CSV Mentah (Transactions, Customers, Inventory, Stores, Bank Settlements)
+       │
+       ├──► [Engine Lokal: DuckDB] ──────► Ekspor Parquet ──► Power BI & GitHub Actions CI
+       │
+       └──► [Engine Cloud: BigQuery] ────► Dataset GCP (mart-etl-gcp / asia-southeast2)
+                   │
+                   ├─► 1. Lapisan Bronze     : Ingesti schema-on-read bertipe STRING murni
+                   ├─► 2. Lapisan Governance : 26 Aturan DQ YAML + dq_audit_results + Tabel Quarantine
+                   ├─► 3. Lapisan Silver     : Data bersih, deduplikasi, casting tipe data, & PII Masking
+                   └─► 4. Lapisan Gold       : Data mart analitik (tabel fakta & ringkasan)
+```
+
+---
+
+## Hasil Rekonsiliasi Lintas Platform (DuckDB vs. BigQuery)
+
+Kedua *engine* menghasilkan jumlah baris, isolasi data bermasalah, dan metrik audit kualitas data yang identik:
+
+* **Transaksi Bersih (`Silver.transactions`)**: **134.869** baris valid (`100% klop`)
+* **Transaksi Terkarantina (`Governance.quarantine_transactions`)**: **2.176** baris diisolasi karena selisih PPN 11% melebihi toleransi `1.00` (`100% klop`)
+* **Pelanggan Bersih (`Silver.customers`)**: **9.343** baris valid dengan *PII Masking* (`100% klop`)
+* **Pelanggan Terkarantina (`Governance.quarantine_customers`)**: **657** baris diisolasi karena NIK bukan 16 digit atau format email tidak valid (`100% klop`)
+* **Data Mart Analitik (`Gold.*`)**: `fact_transactions` (134.869 baris), `mart_daily_sales` (84.297 baris), `mart_bank_reconciliation` (1.098 baris), `mart_inventory_health` (882.962 baris), dan `mart_dq_scorecard` (16 ringkasan dimensi).
+
+---
+
+## Struktur Repositori
+
+* `dq_rules.yaml` & `dq_engine.py`: Definisi aturan validasi berbasis metadata dan logika eksekusi pengecekan kualitas data.
+* `run_dq_rules.py` & `run_sql.py`: Orkestrator ETL lokal DuckDB dan penjalan skrip SQL.
+* `transform_bronze.sql`, `transform_silver.sql`, `transform_gold.sql`, `ddl_audit.sql`: Transformasi SQL Medallion modular dan skema tabel tata kelola (*governance*).
+* `run_bigquery_pipeline.py`: Pipeline ETL Google Cloud BigQuery, pencatat audit DQ, serta pembangun lapisan `Silver` dan `Gold`.
+* `Daily_sales-Bank Recon.pbix` & `dashboard_preview.png`: Dasbor eksekutif Power BI beserta pratinjau visualnya.
+* `.github/workflows/`: Otomasi pengujian pipeline CI/CD.
+
+---
+
+## Cara Menjalankan
+
+### 1. Pipeline Lokal (DuckDB)
 ```bash
-# 1. Install dependencies
 pip install -r requirements.txt
-
-# 2. Run the full ETL & Data Quality pipeline
 python run_dq_rules.py
 ```
 
-## Power BI Executive Dashboard Preview
+### 2. Pipeline Cloud (Google BigQuery)
+Pastikan kredensial Google Cloud (*Application Default Credentials*) sudah terkonfigurasi untuk proyek GCP Anda (`mart-etl-gcp`), lalu jalankan:
+```bash
+gcloud auth application-default login
+python run_bigquery_pipeline.py
+```
+
+---
+
+## Pratinjau Dasbor Eksekutif
 
 ![MegaMart Executive Sales Dashboard](dashboard_preview.png)
