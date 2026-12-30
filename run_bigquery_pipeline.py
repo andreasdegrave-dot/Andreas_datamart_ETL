@@ -2,22 +2,27 @@ from datetime import datetime, timezone
 from pathlib import Path
 from google.cloud import bigquery
 import yaml
-
+import re
 PROJECT_ID = "mart-etl-gcp" #nama db di gcp
 client = bigquery.Client(project=PROJECT_ID)
 
 
+import re
+
+
 def run_dq_from_yaml():
     print("=== [1/3] SCAN dq_rules.yaml & Menjalankan Audit di BigQuery ===")
-    rules_path = Path("dq_rules.yaml") #ambil yamlnya
+    rules_path = Path("dq_rules.yaml")  # ambil yamlnya
     with open(rules_path, "r", encoding="utf-8") as f:
         config = yaml.safe_load(f)
+        engine_cfg = config.get("engine_config", {}) if isinstance(config, dict) else {}
+        as_of_ts = engine_cfg.get("as_of_timestamp", "2026-01-31 00:00:00")
 
     rules = config.get("rules", config) if isinstance(config, dict) else config
     run_ts = datetime.now(timezone.utc).isoformat()
     audit_rows = []
 
-    table_map = {
+    table_map = {  # mapping table
         "bronze.transactions": f"`{PROJECT_ID}.Bronze.transactions`",
         "bronze.customers": f"`{PROJECT_ID}.Bronze.customer`",
         "bronze.stores": f"`{PROJECT_ID}.Bronze.stores`",
@@ -30,57 +35,148 @@ def run_dq_from_yaml():
         rule_name = r.get("rule_name") or r.get("name", rule_id)
         dimension = r.get("dimension", "Validity")
         severity = r.get("severity", "CRITICAL")
-        threshold = r.get("threshold")
+        threshold = float(r.get("threshold", 100.0))  # get yaml
         raw_table = str(r.get("table", "bronze.transactions")).lower()
         bq_table = table_map.get(raw_table, f"`{PROJECT_ID}.Bronze.transactions`")
-        col = r.get("column", "")
-        rule_type = str(r.get("type") or r.get("check_type", "")).lower()
+        sql_logic = r.get("sql_logic")
 
-        if "null" in rule_type or "completeness" in dimension.lower():
-            cond = f"{col} IS NULL OR TRIM(CAST({col} AS STRING)) = ''"
-        elif "unique" in rule_type or "duplicate" in rule_type:
-            cond = (
-                f"{col} IN (SELECT {col} FROM {bq_table} WHERE {col} IS NOT NULL GROUP"
-                f" BY {col} HAVING COUNT(*) > 1)"
+        if sql_logic:
+            
+            # Di layer Bronze, saya bedakan perlakuannya. Khusus tabel customer, saya paksa jadi STRING semua karena ada NIK dan nomor HP 
+            # yang angka nol di depannya bisa hilang kalau pakai autodetect. Sedangkan tabel transactions saya biarkan pakai 
+            # tipe bawaan Parquet (TIMESTAMP, DATE, FLOAT) biar cepat, lalu baru saya kunci ke tipe NUMERIC di layer Silver 
+            # supaya hitungan duit dan pajaknya presisi."
+
+            
+            # =========================================================================
+            # SQL DIALECT TRANSLATOR (DuckDB -> Google BigQuery)
+            # Tujuan: Menjaga 1 file dq_rules.yaml sebagai Single Source of Truth
+            # sekaligus menyesuaikan skema Bronze BigQuery yang bertipe STRING.
+            # =========================================================================
+
+            # 2. Mapping nama tabel lokal (DuckDB) ke nama tabel lengkap BigQuery
+            sql = sql_logic.replace("{as_of_timestamp}", str(as_of_ts))
+            for local_tbl, target_bq_tbl in table_map.items():
+                sql = re.sub(
+                    rf"\b{re.escape(local_tbl)}\b",
+                    target_bq_tbl,
+                    sql,
+                    flags=re.IGNORECASE,
+                )
+
+            # 3. Ubah COUNT(DISTINCT (a, b, c)) menjadi COUNT(DISTINCT CONCAT(...))
+            # Alasan: BigQuery melarang DISTINCT pada tipe STRUCT/tuple multi-kolom
+            def _replace_distinct_tuple(match):
+                cols = [c.strip() for c in match.group(1).split(",")]
+                concat_args = ", '|', ".join([f"COALESCE(CAST({c} AS STRING), 'NULL')" for c in cols])
+                return f"COUNT(DISTINCT CONCAT({concat_args}))"
+
+            sql = re.sub(
+                r"COUNT\s*\(\s*DISTINCT\s*\(([^()]+)\)\s*\)",
+                _replace_distinct_tuple,
+                sql,
+                flags=re.IGNORECASE | re.DOTALL,
             )
-        elif "positive" in rule_type or "min" in rule_type:
-            cond = f"SAFE_CAST({col} AS NUMERIC) < 0"
-        elif "regex" in rule_type or "pattern" in rule_type:
-            pattern = r.get("pattern", ".*")
-            cond = (
-                f"{col} IS NOT NULL AND NOT REGEXP_CONTAINS(CAST({col} AS STRING),"
-                f" r'{pattern}')"
+            # 3b. Khusus BigQuery: ganti operator casting DuckDB/Postgres (kolom::tipe) menjadi SAFE_CAST(kolom AS TIPE)
+            # HARUS dijalankan SEBELUM EXTRACT(EPOCH ...) dan SEBELUM SAFE_CAST(*_date AS DATE)
+            sql = re.sub(
+                r"\b([a-zA-Z_][a-zA-Z0-9_]*)::([a-zA-Z0-9_]+)\b",
+                lambda m: f"SAFE_CAST({m.group(1)} AS {m.group(2).upper()})",
+                sql,
             )
-        elif "allowed" in rule_type or "enum" in rule_type or "in" in rule_type:
-            allowed = r.get("allowed_values") or r.get("values", [])
-            vals = ", ".join([f"'{v}'" for v in allowed])
-            cond = (
-                f"{col} IS NOT NULL AND CAST({col} AS STRING) NOT IN ({vals})"
-                if vals
-                else "1=0"
+
+             # 4. Khusus BigQuery: ganti EXTRACT(EPOCH FROM (a - b)) menjadi TIMESTAMP_DIFF(a, b, SECOND)
+            sql = re.sub(
+                r"EXTRACT\s*\(\s*EPOCH\s+FROM\s*\(\s*(.+?)\s+-\s+(MAX\((?:[^()]+|\([^()]*\))+\)|[^\s)]+)\s*\)\s*\)",
+                r"TIMESTAMP_DIFF(\1, \2, SECOND)",
+                sql,
+                flags=re.IGNORECASE,
             )
+
+
+            # 5. Khusus BigQuery: pastikan kolom txn_timestamp di-SAFE_CAST ke TIMESTAMP
+            sql = re.sub(
+                r"\btxn_timestamp\b",
+                "SAFE_CAST(txn_timestamp AS TIMESTAMP)",
+                sql,
+            )
+
+            # 6. Khusus BigQuery: ganti operator regex DuckDB (kolom ~ 'pattern') menjadi REGEXP_CONTAINS
+            sql = re.sub(
+                r"(\b[\w.]+\b)\s*~\s*'([^']+)'",
+                r"REGEXP_CONTAINS(\1, r'\2')",
+                sql,
+            )
+
+            # 7. Khusus BigQuery: bungkus kolom kiri BETWEEN dengan SAFE_CAST(... AS FLOAT64)
+            sql = re.sub(
+                r"\b([a-zA-Z_][a-zA-Z0-9_]*)\s+BETWEEN\s+(-?\d+(?:\.\d+)?)\s+AND\s+(-?\d+(?:\.\d+)?)",
+                r"SAFE_CAST(\1 AS FLOAT64) BETWEEN \2 AND \3",
+                sql,
+                flags=re.IGNORECASE,
+            )
+
+            # 8. Khusus BigQuery: bungkus kolom tanggal (*_date) dengan SAFE_CAST(... AS DATE)
+            sql = re.sub(
+                r"\b([a-zA-Z_][a-zA-Z0-9_]*_date)\b",
+                r"SAFE_CAST(\1 AS DATE)",
+                sql,
+                flags=re.IGNORECASE,
+            )
+
         else:
-            cond = "1=0"
+            # 2. Fallback jika aturan di YAML tidak punya sql_logic
+            col = r.get("column", "")
+            rule_type = str(r.get("type") or r.get("check_type", "")).lower()
 
-        sql = f"""
-            SELECT
-                COUNT(*) AS total_rows,
-                COUNTIF({cond}) AS failed_rows
-            FROM {bq_table}
-        """
+            if "null" in rule_type or "completeness" in dimension.lower():
+                cond = f"{col} IS NULL OR TRIM(CAST({col} AS STRING)) = ''"
+            elif "unique" in rule_type or "duplicate" in rule_type:
+                cond = (
+                    f"{col} IN (SELECT {col} FROM {bq_table} WHERE {col} IS NOT NULL GROUP"
+                    f" BY {col} HAVING COUNT(*) > 1)"
+                )
+            elif "positive" in rule_type or "min" in rule_type:
+                cond = f"SAFE_CAST({col} AS NUMERIC) < 0"
+            elif "regex" in rule_type or "pattern" in rule_type:
+                pattern = r.get("pattern", ".*")
+                cond = (
+                    f"{col} IS NOT NULL AND NOT REGEXP_CONTAINS(CAST({col} AS STRING),"
+                    f" r'{pattern}')"
+                )
+            elif "allowed" in rule_type or "enum" in rule_type or "in" in rule_type:
+                allowed = r.get("allowed_values") or r.get("values", [])
+                vals = ", ".join([f"'{v}'" for v in allowed])
+                cond = (
+                    f"{col} IS NOT NULL AND CAST({col} AS STRING) NOT IN ({vals})"
+                    if vals
+                    else "1=0"
+                )
+            else:
+                cond = "1=0"
+
+            sql = f"""
+                SELECT
+                    COUNT(*) AS total_rows,
+                    COUNT(*) - COUNTIF({cond}) AS passed_rows
+                FROM {bq_table}
+            """
+
         try:
             res = list(client.query(sql).result())[0]
-            total_rows = int(res.total_rows)
-            failed_rows = int(res.failed_rows)
+            total_rows = int(res.total_rows or 0)
+            passed_rows = int(res.passed_rows or 0)
+            failed_rows = total_rows - passed_rows
         except Exception as e:
-            total_rows, failed_rows = 0, 0
+            total_rows, passed_rows, failed_rows = 0, 0, 0
             print(f"  [SKIP] {rule_id}: {e}")
 
         pass_rate = (
-            round(((total_rows - failed_rows) / total_rows) * 100, 2)
+            round((passed_rows / total_rows) * 100, 2)
             if total_rows > 0
             else 100.0
         )
+
         status = "PASS" if pass_rate >= threshold else "FAIL"
 
         print(
@@ -125,6 +221,7 @@ def run_dq_from_yaml():
         f"  [OK] {len(audit_rows)} SCAN dq_rules.yaml and CREATE BigQuery"
         " Governance.dq_audit_results!"
     )
+
 
 
 def run_silver_and_gold():
