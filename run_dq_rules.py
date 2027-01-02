@@ -58,6 +58,7 @@ def main():
     #END CREATE BRONZE STYLE 2---------------
     
     cur, run_id= Cursor(con),str(uuid.uuid4())
+    print("===============create Bronze Done========================")
 #========END CREATE BRONZE=========================================================================================================================
     
 #=========CREATE GOVERNANCE========================================================================================================================
@@ -77,6 +78,7 @@ def main():
                      r["table_name"], r["column_name"], r["dimension"], r["severity"], r["total_rows"],
                      r["passed_rows"], r["failed_rows"], r["pass_rate"], r["threshold"], r["status"],
                      r["execution_ms"]])
+    print("===============create Governance Done========================")
 #=========END CREATE GOVERNANCE========================================================================================================================
 
 #==========CREATE SILVER=======================================================================================================================================================================
@@ -85,19 +87,23 @@ def main():
     for stmt in con.extract_statements(silver_sql):
         con.execute(stmt.query)
     #cat: disini dibuat governance juga
+    print("===============create Silver Done========================")
 #---------END CREATE SILVER===============================================================================================================================
 
 #========CREATE GOLD====================================================================================================================================
     gold_sql = Path("transform_gold.sql").read_text(encoding="utf-8")
     for stmt in con.extract_statements(gold_sql):
         con.execute(stmt.query)
+    print("===============create Gold  Done========================")
 #========END CREATE GOLD====================================================================================================================================
 
 #=======CREATE PARQUET======================================================================================================================================
     gold_dir = Path("gold_export")
-    gold_dir.mkdir(exist_ok=True)
+    gold_dir.mkdir(exist_ok=True)#create folder gold_Export
     for tbl in ["fact_transactions", "mart_daily_sales", "mart_bank_reconciliation", "mart_inventory_health", "mart_dq_scorecard"]:
         con.execute(f"COPY gold.{tbl} TO '{(gold_dir / f'{tbl}.parquet').as_posix()}' (FORMAT PARQUET)")   
+        #dibuat pacquetnya
+    print("===============create Parquet Done========================")
 #======END CREATE PARQUET==================================================================================================================================
     
 #========CREATE UI DUCKDB====================================================================================================================================
@@ -108,6 +114,7 @@ def main():
     con.execute("COPY FROM DATABASE memory TO out_db")
     con.execute("DETACH out_db")
     return con, results
+    print("===============create Duckdb Done========================")
 
     #callnya pake ini diterminal
     #python -c "import duckdb; con = duckdb.connect('megamart_warehouse.duckdb'); con.execute('CALL start_ui()'); input('Tekan Enter untuk menutup...')"
