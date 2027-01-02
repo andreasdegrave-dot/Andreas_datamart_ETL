@@ -34,18 +34,20 @@ print(cust_gagal[["customer_id","nik","email"]].head(100)) #keluarin kolom yang 
 
 
 print("=============================================")
-cust_nik_gagal =df_cust[~(nik_valid)]
-cust_email_gagal =df_cust[~(email_valid)]
-print("jumlah nik gagal ==>",len(cust_nik_gagal))
+cust_nik_gagal =df_cust[~(nik_valid)] #filter nik yang gagal berdasarkan nik_valid
+cust_email_gagal =df_cust[~(email_valid)] #filter email yang gagal berdasarkan email_valid
+print("jumlah nik gagal ==>",len(cust_nik_gagal)) 
 print("jumlah email gagal-->",len(cust_email_gagal))
-print("jumlah email dan nik gagal-->",len(cust_gagal))
+print("jumlah email dan nik gagal-->",len(cust_gagal)) #cust_gagal baris 32
 
-cust_query=df_cust["customer_id"] =="CUST0000135"
-cust_nik =df_cust["nik"] =="7452455574696607"
-cust_query_email_valid = df_cust[cust_query & ~email_valid]
+cust_query_id=df_cust["customer_id"] =="CUST0000135" #variabel filter
+cust_nik =df_cust["nik"] =="7452455574696607" #variabel filter
+print("=============================================")
+cust_query_email_valid = df_cust[cust_query_id & ~email_valid]   #contoh filter. cari yang customer id sesuai variabel dan email tidak valid
 print(cust_query_email_valid[["customer_id","nik","full_name","email"]]) 
+print("=============================================")
 
-print(df_cust[~email_valid & cust_query & cust_nik] [["customer_id","nik","full_name","email"]]) 
+print(df_cust[~email_valid & cust_query_id & cust_nik] [["customer_id","nik","full_name","email"]]) 
 
 
 
