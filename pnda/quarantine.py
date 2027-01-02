@@ -13,7 +13,7 @@ pajak_fix=(df_trx["total_amount"] - df_trx["discount_amount"].fillna(0)) * 0.11 
 df_trx["pajak_fix"]=  (pajak_fix).abs() 
 df_trx["selisih_ppn"]= (df_trx["tax_amount"] - pajak_fix).abs() #cari selisih
 
-print(df_trx[["txn_id","total_amount","discount_amount","tax_amount","pajak_fix","selisih_ppn","customer_id"]].head(10))
+print(df_trx[["txn_id","total_amount","discount_amount","tax_amount","pajak_fix","selisih_ppn","customer_id"]].head(10)) #print dan ditambahkan baris pajak_fix dan selisih_ppn
 
 #separate valid -non valid
 kondisi_valid =df_trx["selisih_ppn"].notna() & (df_trx["selisih_ppn"] <=1)
@@ -40,20 +40,20 @@ print("=============================================")
 #------------------------------------------------------------------
 
 df_stores =pd.read_csv("megamart_dataset/stores.csv")
-#JOIN antara trx_silver dan stores.csv (padanan SQL: LEFT JOIN stores ON store_id)
+#JOIN antara trx_silver dan stores.csv (padanan SQL:  JOIN stores ON store_id)
 trx_lengkap =(
                 trx_silver.merge
                 ( 
-                df_stores[["store_id","store_name","city"]],
-                on="store_id", #join di trx_silver.store_id *= df_stores.store_id
-                #how="left"
+                df_stores[["store_id","store_name","city"]], #ambil 3 kolom
+                on="store_id", #join di trx_silver.store_id = df_stores.store_id
+                #how="left" #untuk left_join
                 )
             .assign(
                     txn_timestamp=lambda d: pd.to_datetime(
                         d["txn_timestamp"], format="mixed", errors="coerce"
-                    ).dt.tz_localize(None)
+                    ).dt.tz_localize(None) #ini harus dilakukan karena excel akan error buat timezone
                 ) #excel rubah ke date time
-            .sort_values("txn_timestamp", ascending=True)
+            .sort_values("txn_timestamp", ascending=True) #sort time
             )
 
 
@@ -67,23 +67,24 @@ rekap_toko=(
     .sort_values("total_omzet", ascending =False)
     
 )
-trx_magelang = trx_lengkap[trx_lengkap["city"] == "Magelang"]
+
 
 print("=========================RECAP STORE====================")
 print(rekap_toko)
-
-
-# print("=========================print excel====================")
-# output_excel = "pnda/laporan_megamart.xlsx"
-# with pd.ExcelWriter(output_excel, engine="openpyxl") as writer:
-#     rekap_toko.to_excel(writer, sheet_name="Rekap_Toko", index=False)
-#     trx_quarantine.to_excel(writer, sheet_name="Data_Quarantine", index=False)
-#     #trx_magelang.to_excel(writer,sheet_name ="Region Magelang", index =False)
+# print(trx_lengkap)
+        
+trx_magelang = trx_lengkap[trx_lengkap["city"] == "Magelang"]
+print("=========================print excel====================")
+output_excel = "pnda/laporan_megamart.xlsx"
+with pd.ExcelWriter(output_excel, engine="openpyxl") as writer:
+    rekap_toko.to_excel(writer, sheet_name="Rekap_Toko", index=False)
+    trx_quarantine.to_excel(writer, sheet_name="Data_Quarantine", index=False)
+    #trx_magelang.to_excel(writer,sheet_name ="Region Magelang", index =False)
     
-#     # loop otomatis bikin 1 sheet per kota (Region <NamaKota>)
-#     for nama_kota, data_kota in trx_lengkap.groupby("city"):
-#         nama_sheet = f"trx {nama_kota}"[:31]  # Batas maksimal nama sheet Excel adalah 31 karakter
-#         data_kota.to_excel(writer, sheet_name=nama_sheet, index=False)
+    # loop otomatis bikin 1 sheet per kota (Region <NamaKota>)
+    for nama_kota, data_kota in trx_lengkap.groupby("city"):
+        nama_sheet = f"trx {nama_kota}"[:31]  # Batas maksimal nama sheet Excel adalah 31 karakter
+        data_kota.to_excel(writer, sheet_name=nama_sheet, index=False)
 
 
-# print(f"\nSelesai! File Excel berhasil dibuat di: {output_excel}")
+print(f"\nSelesai! File Excel berhasil dibuat di: {output_excel}")
